@@ -1,7 +1,11 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Microsoft.Win32.SafeHandles;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Ntools.Tests
 {
@@ -121,6 +125,89 @@ namespace Ntools.Tests
                 Directory.Delete(workingDirectory, recursive: true);
             }
         }
+
+        [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        public void StartsInstalledPowerShellExecutionAlias(bool verifySignature, bool resolveFromPath)
+        {
+            var alias = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "Microsoft.PowerShell_8wekyb3d8bbwe", "pwsh.exe");
+            if (!OperatingSystem.IsWindows() || !File.Exists(alias))
+            {
+                Assert.Inconclusive("The Microsoft PowerShell app execution alias is not installed.");
+            }
+
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    FileName = resolveFromPath ? "pwsh.exe" : alias,
+                    Arguments = "-NoLogo -NoProfile -NonInteractive -Command \"try { $f = [IO.File]::Open([Environment]::ProcessPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None); $f.Dispose(); exit 23 } catch [IO.IOException] { [Console]::Write('target-locked') }\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false
+                }
+            };
+            if (resolveFromPath)
+            {
+                process.StartInfo.Environment["PATH"] = Path.GetDirectoryName(alias);
+            }
+
+            var result = verifySignature ? process.LockVerifyStart(false) : process.LockStart(false);
+
+            Assert.AreEqual(0, result.Code, string.Join(Environment.NewLine, result.Output));
+            Assert.AreEqual("target-locked", result.GetFirstOutput());
+            Assert.AreNotEqual(alias, process.StartInfo.FileName, ignoreCase: true);
+            Assert.IsTrue(File.Exists(process.StartInfo.FileName));
+        }
+
+        [TestMethod]
+        public async Task PreventsExecutionAliasReplacementWhileProcessRuns()
+        {
+            var alias = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "Microsoft.PowerShell_8wekyb3d8bbwe", "pwsh.exe");
+            if (!OperatingSystem.IsWindows() || !File.Exists(alias))
+            {
+                Assert.Inconclusive("The Microsoft PowerShell app execution alias is not installed.");
+            }
+
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    FileName = alias,
+                    Arguments = "-NoLogo -NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 3\"",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false
+                }
+            };
+            var launch = Task.Run(() => process.LockStart(false));
+            Assert.IsTrue(SpinWait.SpinUntil(() =>
+            {
+                try { return process.Id > 0; }
+                catch (InvalidOperationException) { return false; }
+            }, TimeSpan.FromSeconds(5)), "The process did not start.");
+
+            using var handle = OpenReparsePointForDeletion(alias, 0x10000, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, 0x00200000, IntPtr.Zero);
+            var error = Marshal.GetLastWin32Error();
+            var result = await launch;
+
+            Assert.IsTrue(handle.IsInvalid, "The alias should not be replaceable while the target runs.");
+            Assert.AreEqual(32, error, "Opening the alias should fail with a sharing violation.");
+            Assert.AreEqual(0, result.Code, string.Join(Environment.NewLine, result.Output));
+        }
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle OpenReparsePointForDeletion(
+            string path, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
 
         [TestMethod]
         public void LockStartFailTest()

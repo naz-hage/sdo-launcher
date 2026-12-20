@@ -15,6 +15,7 @@ namespace Ntools
         /// <param name="process">The Process object representing the executable to launch.</param>
         /// <param name="verbose">Whether or not to output additional verbose messages.</param>
         /// <returns>A ResultHelper object containing the exit code and, if redirectStandardOutput is true, any output from the executable.</returns>
+        /// <remarks> </remarks>
         public static ResultHelper LockVerifyStart(this Process process, bool verbose)
         {
             ResultHelper result;
@@ -33,17 +34,19 @@ namespace Ntools
                 return ResultHelper.Fail(-1, $"File '{expectedPath}' not found");
             }
 
+            // Open the executable as an AppExecutionAlias to get the actual target path.
+            using var alias = AppExecutionAlias.Open(executable, out var target);
             // Lock the file for reading
-            using (FileStream fileStream = new(executable, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (FileStream fileStream = new(target, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 // Check for valid digital signature
                 if (!SignatureVerifier.VerifyDigitalSignature(fileStream.Name))
                 {
-                    result = ResultHelper.Fail(-1, $"File '{executable}' is not digitally signed");
+                    result = ResultHelper.Fail(-1, $"File '{target}' is not digitally signed");
                 }
                 else
                 {
-                    process.StartInfo.FileName = executable;
+                    process.StartInfo.FileName = target;
                     // Start the process.
                     result = process.Start(verbose);
                 }
@@ -76,10 +79,12 @@ namespace Ntools
                 return ResultHelper.Fail(-1, $"File {expectedPath} not found");
             }
 
+            
+            using var alias = AppExecutionAlias.Open(executable, out var target);
             // Lock the file for reading
-            using (FileStream fileStream = new(executable, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (FileStream fileStream = new(target, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                process.StartInfo.FileName = executable;
+                process.StartInfo.FileName = target;
                 // Start the process.
                 result = process.Start(verbose);
             }
@@ -88,6 +93,14 @@ namespace Ntools
             return result;
         }
 
+        /// <summary>
+        /// Resolves the full path of an executable.
+        /// </summary>
+        /// <remarks>Checks the working directory first, then searches each directory in the PATH
+        /// environment variable.</remarks>
+        /// <param name="startInfo">The process start information containing the executable name, working directory, environment, and executable
+        /// extensions.</param>
+        /// <returns>The full executable path when found; otherwise, null.</returns>
         private static string ResolveExecutablePath(ProcessStartInfo startInfo)
         {
             var fileName = startInfo.FileName;
@@ -236,12 +249,6 @@ namespace Ntools
             return result;
         }
 
-        /// <summary>
-        /// Launches a process with the specified parameters.
-        /// </summary>
-        /// <param name="parameters">The Parameters object containing the launch parameters.</param>
-        /// <returns>A ResultHelper object containing the exit code and, if redirectStandardOutput is true, any output from the executable.</returns>
-        
         /// <summary>
         /// Launch in thread and exit
         /// </summary>

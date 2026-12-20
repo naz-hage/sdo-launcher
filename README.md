@@ -16,6 +16,11 @@
   requested; the existing single-index API remains supported.
 - Named `stages` group existing steps and execute them sequentially with one
   call.
+- `LockStart` and `LockVerifyStart` resolve supported Windows desktop app
+  execution aliases to their current executable. They hold the alias open
+  without delete sharing, lock the executable, and launch the locked target
+  directly. `LockVerifyStart` also verifies the target's signature. Unsupported
+  alias formats fail rather than bypass these checks.
 
 ## License
 - This project is licensed under the MIT License - see the [LICENSE](./LICENSE) file for details.
